@@ -1,4 +1,5 @@
 """Single-article default with an explicit collection opt-in; guarded CLI writes."""
+import base64
 import hashlib
 import json
 import os
@@ -70,6 +71,17 @@ def expected_routing(before, files, directory, manifest=None):
             if route['url'].endswith('/') and route['url'] not in ('/4484/', '/'):
                 short = route['url'][:-1]
                 block.extend(['RewriteCond %{REQUEST_URI} ^' + short + '$', 'RewriteRule ^ https://comfylabo.com' + route['url'] + ' [R=301,END]'])
+    if is_home and manifest.get('indexScriptSha256'):
+        script_hash = manifest['indexScriptSha256']
+        policies = re.findall(r'^Header always set Content-Security-Policy "([^"\r\n]+)"\r?$', text, re.M)
+        if (not re.fullmatch(r'[a-f0-9]{64}', script_hash) or len(policies) != 1 or
+                policies[0].count("script-src 'none'") != 1):
+            raise ValueError('Inspect the existing script policy before enabling index search')
+        token = base64.b64encode(bytes.fromhex(script_hash)).decode('ascii')
+        policy = policies[0].replace("script-src 'none'", "script-src 'sha256-" + token + "'")
+        # Match both the public index URLs and Apache's internally rewritten index.
+        condition = "expr=%{REQUEST_URI} =~ m#^/(?:readings/|" + directory + r"/index\.html)?$#"
+        block.append('Header always set Content-Security-Policy "' + policy + '" "' + condition + '"')
     block.append('# END ComfyLabo article 4484')
     m = matches[0]
     replacement = text[:m.start()] + newline.join(block) + text[m.end():]

@@ -13,6 +13,8 @@ const root = path.resolve(import.meta.dirname, "..");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const articlePath = (slug) => `posts/${slug}/index.html`;
 
+import {CATEGORIES, INDEX_SCRIPT, postDate, categoryFor, searchableText} from './blog-index.mjs';
+
 function dateLabel(value) {
   return new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Tokyo" }).format(new Date(value));
 }
@@ -28,23 +30,52 @@ function renderIndex(posts, cssVersion, production = false, home = false, logoVe
       h("title", null, "記事一覧 | ComfyLabo"),
       h("link", { rel: "stylesheet", href: `${assets}styles.css?v=${cssVersion}` }),
     ),
-    h("body", null, h("main", null,
+    h("body", null, h("main", {className: home ? "blog-page" : undefined},
       production ? null : h("p", { className: "preview-note" }, "新システムの表示確認用"),
       h("header", null,
         h("img", { className: "logo", src: `${assets}comfylabo-logo.jpg?v=${logoVersion}`, alt: "ComfyLabo", width: 1536, height: 1024 }),
         h("h1", null, "暮らしに、少しの余白を。"),
         h("p", { className: "list-intro" }, "AIと小さな投資、日々の工夫を実際に試しながら、時間・お金・心のゆとりを探すブログです。"),
       ),
-      h("section", { className: "post-list", "aria-label": "記事一覧" },
-        h("p", { className: "post-count" }, `全${posts.length}記事`),
-        h("ul", null, posts.map((post) => h("li", { key: post._id },
-          post.publishedAt ? h("time", { dateTime: post.publishedAt }, dateLabel(post.publishedAt)) : null,
-          h("h2", null, h("a", { href: production ? articleRoute(post) : `./posts/${post.slug}/` }, post.title)),
-        ))),
-      ),
+      home ? h("div", {className: "collection-layout", "data-blog-index": ""},
+        h("aside", {className: "blog-sidebar", "aria-label": "記事の検索とカテゴリー"},
+          h("fieldset", {disabled: true, "data-index-controls": ""},
+            h("legend", {className: "sr-only"}, "記事を探す"),
+            h("form", {role: "search", "data-search-form": ""},
+              h("label", {htmlFor: "article-search"}, "記事を検索"),
+              h("p", {id: "search-help", className: "search-help"}, "タイトル・本文から探せます。"),
+              h("input", {id: "article-search", name: "q", type: "search", placeholder: "キーワードを入力", maxLength: 200, "aria-describedby": "search-help", "data-search-input": ""}),
+              h("button", {type: "submit", className: "search-submit"}, "検索"),
+            ),
+            h("div", {className: "category-filters", role: "group", "aria-labelledby": "category-title"},
+              h("h2", {id: "category-title"}, "カテゴリー"),
+              ...[{id: 'all', label: 'すべて'}, ...CATEGORIES].filter(c => c.id !== 'uncategorized' || posts.some(p => categoryFor(p) === c.id)).map(category => {
+                const count = category.id === 'all' ? posts.length : posts.filter(p => categoryFor(p) === category.id).length;
+                return h("button", {key: category.id, type: "button", disabled: count === 0, "data-category-filter": category.id, "aria-pressed": category.id === 'all'}, `${category.label}（${count}）`);
+              }),
+            ),
+            h("button", {type: "button", className: "clear-filters", "data-clear-filters": ""}, "絞り込みを解除"),
+          ),
+          h("noscript", null, "検索とカテゴリーの絞り込みにはJavaScriptが必要です。全記事はこのまま読めます。"),
+        ),
+        renderPostList(posts, production, true),
+      ) : renderPostList(posts, production, false),
       h("footer", null, "ComfyLabo"),
+      home ? h("script", {id: "comfylabo-index-script", dangerouslySetInnerHTML: {__html: INDEX_SCRIPT}}) : null,
     )),
   ));
+}
+
+function renderPostList(posts, production, interactive) {
+  return h("section", {className: "post-list", "aria-label": "記事一覧"},
+    h("p", {className: "post-count", "data-result-count": interactive ? "" : undefined, "aria-live": interactive ? "polite" : undefined, "aria-atomic": interactive ? "true" : undefined}, `全${posts.length}記事`),
+    h("p", {className: "no-results", hidden: true, "data-no-results": ""}, "一致する記事がありません。キーワードやカテゴリーを変えてみてください。"),
+    h("ul", null, posts.map(post => h("li", {key: post._id, "data-post": interactive ? "" : undefined, "data-category": interactive ? categoryFor(post) : undefined, "data-search": interactive ? searchableText(post) : undefined},
+      postDate(post) ? h("time", {dateTime: postDate(post)}, `${dateLabel(postDate(post))}${!post.publishedAt ? '（作成日）' : ''}`) : null,
+      h("h2", null, h("a", {href: production ? articleRoute(post) : `./posts/${post.slug}/`}, post.title)),
+      interactive ? h("p", {className: "post-category"}, CATEGORIES.find(c => c.id === categoryFor(post)).label) : null,
+    ))),
+  );
 }
 
 export async function buildBlogRelease(input, {
@@ -73,11 +104,13 @@ export async function buildBlogRelease(input, {
         (post.publishedAt != null && (typeof post.publishedAt !== "string" || !Number.isFinite(Date.parse(post.publishedAt))))) {
       throw new Error("記事のID・slug・公開日時が不正、または重複しています。");
     }
+    postDate(post);
+    if (home) categoryFor(post);
     slugs.add(post.slug);
     ids.add(post._id);
   }
   const posts = [...input].sort((a, b) =>
-    (Date.parse(b.publishedAt || "1970-01-01") - Date.parse(a.publishedAt || "1970-01-01")) || a._id.localeCompare(b._id),
+    (Date.parse(postDate(b) || "1970-01-01") - Date.parse(postDate(a) || "1970-01-01")) || a._id.localeCompare(b._id),
   );
   const styles = await readFile(path.join(root, "app/mvp/export.css"));
   const cssVersion = hash(styles).slice(0, 12);
@@ -118,6 +151,7 @@ export async function buildBlogRelease(input, {
     const legacy = production ? posts.find(p => p._id === LEGACY_ID) : null;
     const manifest = { version: production ? (home ? 5 : 4) : 2, kind: production ? (home ? 'production-collection-home' : 'production-collection') : "article-list", source,
       ...(production ? {target: SITE, postId: LEGACY_ID, revision: legacy._rev} : {}),
+      ...(home ? {indexScriptSha256: hash(INDEX_SCRIPT)} : {}),
       posts: posts.map((post) => ({ id: post._id, revision: post._rev, slug: post.slug,
         ...(production && post._id !== LEGACY_ID ? {publicationSystem: post.publicationSystem} : {})})), files: {} };
     for (const name of Object.keys(files).sort()) {

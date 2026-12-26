@@ -61,6 +61,15 @@ def validate(files, home=False):
             raise ValueError('Collection checksum mismatch')
     if sum(map(len, files.values())) > 10 * 1024 * 1024:
         raise ValueError('Collection too large')
+    index_script = manifest.get('indexScriptSha256')
+    if index_script is not None:
+        scripts = re.findall(rb'<script\b([^>]*)>(.*?)</script>', files['index.html'], re.S)
+        if (not is_home or not isinstance(index_script, str) or
+                not re.fullmatch(r'[a-f0-9]{64}', index_script) or len(scripts) != 1 or
+                scripts[0][0].strip() != b'id="comfylabo-index-script"' or digest(scripts[0][1]) != index_script):
+            raise ValueError('Index script differs from its approved hash')
+    elif b'id="comfylabo-index-script"' in files['index.html']:
+        raise ValueError('Index script hash is missing')
     if is_home:
         xml = files['sitemap-new.xml']
         if b'<!' in xml:

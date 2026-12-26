@@ -40,7 +40,7 @@ export async function queryPublished(query, parameters = {}) {
 
 export async function fetchPublishedPost(slug) {
   if (typeof slug !== "string" || !slug.trim()) throw new Error("対象記事のslugを指定してください。");
-  const posts = await queryPublished(`*[_type == "post" && !(_id in path("drafts.**")) && slug.current == $slug][0...2]{_id,_rev,title,"slug":slug.current,"body":coalesce(markdownBody,body),"author":author->name,publishedAt}`, { slug });
+  const posts = await queryPublished(`*[_type == "post" && !(_id in path("drafts.**")) && slug.current == $slug][0...2]{_id,_rev,title,"slug":slug.current,"body":coalesce(markdownBody,body),"author":author->name,publishedAt,_createdAt,category}`, { slug });
   if (!Array.isArray(posts) || posts.length !== 1) {
     throw new Error("対象の公開済み記事が一意に見つかりません。保存を中止しました。");
   }
@@ -49,7 +49,7 @@ export async function fetchPublishedPost(slug) {
 
 export async function fetchPublishedPosts() {
   // 一度の公開用クエリで一覧と本文を取得する。下書きトークンは使わない。
-  const posts = await queryPublished(`*[_type == "post" && !(_id in path("drafts.**")) && !(_id in path("versions.**"))] | order(publishedAt desc, _id asc)[0...101]{_id,_rev,title,"slug":slug.current,"body":coalesce(markdownBody,body),"author":author->name,publishedAt}`);
+  const posts = await queryPublished(`*[_type == "post" && !(_id in path("drafts.**")) && !(_id in path("versions.**"))] | order(coalesce(publishedAt, _createdAt) desc, _id asc)[0...101]{_id,_rev,title,"slug":slug.current,"body":coalesce(markdownBody,body),"author":author->name,publishedAt,_createdAt,category}`);
   if (!Array.isArray(posts) || !posts.length || posts.length > 100) {
     throw new Error("公開記事を1〜100件の範囲で取得できませんでした。以前の版は変更しません。");
   }
