@@ -8,10 +8,12 @@ import {LEGACY_ID} from './collection-metadata.mjs';
 
 createRequire(import.meta.url)('@next/env').loadEnvConfig(process.cwd(), false, {info() {}, error() {}});
 try {
-  if (process.argv.length !== 2) throw Error('引数は不要です。');
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 1 || args[0] !== '--home')) throw Error('指定できる引数は --home だけです。');
+  const home = args[0] === '--home';
   const [legacy, posts] = await Promise.all([fetchPublishedPost('4484'), fetchNewProductionPosts()]);
   if (legacy._id !== LEGACY_ID) throw Error('既存記事が一致しません。');
-  const release = await buildBlogRelease([legacy, ...posts], {production: true,
+  const release = await buildBlogRelease([legacy, ...posts], {production: true, home,
     releaseDirectory: path.resolve('.mvp/production-collections'),
     source: {kind: 'sanity-published', projectId: '0lwnb6yi', dataset: 'production'}});
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `release=${release}\n`);

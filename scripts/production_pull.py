@@ -53,8 +53,8 @@ def save_state(private, state):
     atomic_config(private / 'automatic-state.json', (json.dumps(state) + '\n').encode('ascii'), 0o600, os.getgid())
 
 
-def load_version(private, version, collection=False):
-    result = load_package(private / 'incoming' / version, collection)
+def load_version(private, version, collection=False, home=False):
+    result = load_package(private / 'incoming' / version, collection, home)
     if result[0]['manifestSha256'] != version:
         raise ValueError('Version directory and manifest differ')
     return result
@@ -94,9 +94,9 @@ def storage_bytes(private, public):
     return total
 
 
-def prepared_package(files, original, collection=False):
-    manifest = validate_article(files, collection)
-    if manifest['version'] != (4 if collection else 3):
+def prepared_package(files, original, collection=False, home=False):
+    manifest = validate_article(files, collection, home)
+    if manifest['version'] != (5 if home else (4 if collection else 3)):
         raise ValueError('Incoming format differs from the approved scope')
     version = digest(files['manifest.json'])
     directory = NAMESPACE + '/' + version
@@ -111,12 +111,12 @@ def prepared_package(files, original, collection=False):
     return version, plan, package
 
 
-def install_update(private, public, state, files, verify, collection=False):
-    current_plan, current_files, original, before, legacy = load_version(private, state['current'], collection)
+def install_update(private, public, state, files, verify, collection=False, home=False):
+    current_plan, current_files, original, before, legacy = load_version(private, state['current'], collection, home)
     config = public / '.htaccess'
     if regular(config) != before:
         raise ValueError('Production settings changed; inspect before updating')
-    version, plan, package = prepared_package(files, original, collection)
+    version, plan, package = prepared_package(files, original, collection, home)
     if collection:
         from production_collection import preserve_articles
         previous_manifest = json.loads(regular(private / 'incoming' / state['current'] / 'manifest.json').decode('utf-8'))
@@ -136,7 +136,7 @@ def install_update(private, public, state, files, verify, collection=False):
         (incoming / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         (incoming / name).write_bytes(data)
         (incoming / name).chmod(0o600)
-    load_package(incoming, collection)
+    load_package(incoming, collection, home)
     target.mkdir(mode=0o755)
     for name in files:
         if name == 'manifest.json':
@@ -162,7 +162,7 @@ def install_update(private, public, state, files, verify, collection=False):
     return 'Production article updated: ' + version
 
 
-def apply(private=PRIVATE, public=PUBLIC, fetch=download, verify=verify_public, collection=False):
+def apply(private=PRIVATE, public=PUBLIC, fetch=download, verify=verify_public, collection=False, home=False):
     private, public = Path(private), Path(public)
     check_roots(private, public)
     lock_file = private / '.automatic.lock'
@@ -174,7 +174,7 @@ def apply(private=PRIVATE, public=PUBLIC, fetch=download, verify=verify_public, 
         except BlockingIOError:
             return 'Another production operation is running'
         state = load_state(private)
-        plan, files, original, current, legacy = load_version(private, state['current'], collection)
+        plan, files, original, current, legacy = load_version(private, state['current'], collection, home)
         if regular(public / '.htaccess') != current:
             raise ValueError('Production settings changed; refusing overwrite')
         assets = COLLECTION_ASSETS if collection else ASSETS
@@ -187,14 +187,14 @@ def apply(private=PRIVATE, public=PUBLIC, fetch=download, verify=verify_public, 
         data = fetch(assets + zip_name)
         if digest(data) != checksum:
             raise ValueError('Archive checksum mismatch')
-        incoming = unpack(data, collection)
+        incoming = unpack(data, collection, home)
         # Do not reapply a failed version or undo a manual rollback every two minutes.
         state['handled'] = checksum
         save_state(private, state)
-        return install_update(private, public, state, incoming, verify, collection)
+        return install_update(private, public, state, incoming, verify, collection, home)
 
 
-def rollback(private=PRIVATE, public=PUBLIC, verify=verify_public, collection=False):
+def rollback(private=PRIVATE, public=PUBLIC, verify=verify_public, collection=False, home=False, version=None):
     private, public = Path(private), Path(public)
     check_roots(private, public)
     lock_file = private / '.automatic.lock'
@@ -203,10 +203,11 @@ def rollback(private=PRIVATE, public=PUBLIC, verify=verify_public, collection=Fa
     with os.fdopen(os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600), 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = load_state(private)
-        if not state['previous']:
+        target = version if version is not None else state['previous']
+        if not valid_version(target) or target == state['current']:
             raise ValueError('No previous automatic release')
-        current = load_version(private, state['current'], collection)[3]
-        plan, files, original, previous, legacy = load_version(private, state['previous'], collection)
+        current = load_version(private, state['current'], collection, home)[3]
+        plan, files, original, previous, legacy = load_version(private, target, collection, home)
         config = public / '.htaccess'
         if regular(config) != current:
             raise ValueError('Production settings changed; refusing recovery')
@@ -219,7 +220,7 @@ def rollback(private=PRIVATE, public=PUBLIC, verify=verify_public, collection=Fa
             verify(plan, files)
             if regular(config) != previous:
                 raise ValueError('Concurrent production change')
-            save_state(private, {'current':state['previous'], 'previous':None, 'handled':state['handled']})
+            save_state(private, {'current':target, 'previous':None, 'handled':state['handled']})
         except Exception:
             if regular(config) == previous:
                 atomic_config(config, current, info.st_mode & 0o777, info.st_gid)
@@ -229,13 +230,15 @@ def rollback(private=PRIVATE, public=PUBLIC, verify=verify_public, collection=Fa
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1:] == ['rollback']:
+        if sys.argv[1:2] == ['rollback'] and len(sys.argv) in (2, 3):
             scope = os.environ.get('COMFYLABO_PRODUCTION_APPROVED')
-            if scope not in ('obsidian-4484', 'new-articles'):
+            if scope not in ('obsidian-4484', 'new-articles', 'new-articles-home'):
                 raise ValueError('Explicit recovery approval required')
-            result = rollback(collection=scope == 'new-articles')
-        elif not sys.argv[1:] and os.environ.get('COMFYLABO_PRODUCTION_AUTO_DEPLOY') in ('obsidian-4484', 'new-articles'):
-            result = apply(collection=os.environ['COMFYLABO_PRODUCTION_AUTO_DEPLOY'] == 'new-articles')
+            result = rollback(collection=scope != 'obsidian-4484', home=scope == 'new-articles-home',
+                              version=sys.argv[2] if len(sys.argv) == 3 else None)
+        elif not sys.argv[1:] and os.environ.get('COMFYLABO_PRODUCTION_AUTO_DEPLOY') in ('obsidian-4484', 'new-articles', 'new-articles-home'):
+            scope = os.environ['COMFYLABO_PRODUCTION_AUTO_DEPLOY']
+            result = apply(collection=scope != 'obsidian-4484', home=scope == 'new-articles-home')
         else:
             raise ValueError('Production automation is disabled')
         if not result.startswith(('No ', 'Another ')):
@@ -243,8 +246,8 @@ if __name__ == '__main__':
         print(result)
     except Exception:
         message = 'Production operation failed. Inspect settings, state, and retained versions before retrying.'
-        if (os.environ.get('COMFYLABO_PRODUCTION_AUTO_DEPLOY') in ('obsidian-4484', 'new-articles') or
-                os.environ.get('COMFYLABO_PRODUCTION_APPROVED') in ('obsidian-4484', 'new-articles')):
+        if (os.environ.get('COMFYLABO_PRODUCTION_AUTO_DEPLOY') in ('obsidian-4484', 'new-articles', 'new-articles-home') or
+                os.environ.get('COMFYLABO_PRODUCTION_APPROVED') in ('obsidian-4484', 'new-articles', 'new-articles-home')):
             try:
                 record(message)
             except Exception:

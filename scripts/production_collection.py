@@ -1,6 +1,7 @@
 """Explicit collection format; existing single-article receivers reject it by default."""
 import json
 import re
+import xml.etree.ElementTree as ET
 from production_deploy import ARTICLE, BASE, IMAGE, digest
 
 TARGET = 'https://comfylabo.com'
@@ -9,13 +10,15 @@ POST_FILE = re.compile(r'posts/[a-z0-9]+(?:-[a-z0-9]+)*/index\.html')
 MAX_FILES = 3 + 101 * 11
 
 
-def allowed_file(name):
-    return name in BASE or name == LEGACY_FILE or IMAGE.fullmatch(name) or POST_FILE.fullmatch(name)
+def allowed_file(name, home=False):
+    return name in BASE or name == LEGACY_FILE or IMAGE.fullmatch(name) or POST_FILE.fullmatch(name) or (home and name == 'sitemap-new.xml')
 
 
-def validate(files):
+def validate(files, home=False):
     manifest = json.loads(files['manifest.json'].decode('utf-8'))
-    if (manifest.get('version') != 4 or manifest.get('kind') != 'production-collection' or
+    is_home = manifest.get('version') == 5
+    if (manifest.get('version') not in (4, 5) or (is_home and not home) or
+            manifest.get('kind') != ('production-collection-home' if is_home else 'production-collection') or
             manifest.get('target') != TARGET or manifest.get('postId') != ARTICLE or
             manifest.get('source') != {'kind': 'sanity-published', 'projectId': '0lwnb6yi', 'dataset': 'production'}):
         raise ValueError('Unexpected production collection')
@@ -23,6 +26,8 @@ def validate(files):
     if not isinstance(posts, list) or not 1 <= len(posts) <= 101:
         raise ValueError('Unexpected article count')
     ids, slugs, required = set(), set(), set(BASE) | {LEGACY_FILE}
+    if is_home:
+        required.add('sitemap-new.xml')
     legacy = None
     for post in posts:
         identifier, revision, slug = post.get('id'), post.get('revision'), post.get('slug')
@@ -56,11 +61,24 @@ def validate(files):
             raise ValueError('Collection checksum mismatch')
     if sum(map(len, files.values())) > 10 * 1024 * 1024:
         raise ValueError('Collection too large')
+    if is_home:
+        xml = files['sitemap-new.xml']
+        if b'<!' in xml:
+            raise ValueError('Unexpected sitemap declaration')
+        sitemap = ET.fromstring(xml)
+        ns = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
+        expected_urls = {TARGET + '/', TARGET + '/4484/'} | {
+            TARGET + '/posts/' + p['slug'] + '/' for p in posts if p['id'] != ARTICLE}
+        urls = [loc.text for loc in sitemap.findall(ns + 'url/' + ns + 'loc')]
+        if sitemap.tag != ns + 'urlset' or len(urls) != len(expected_urls) or set(urls) != expected_urls:
+            raise ValueError('Sitemap differs from published article URLs')
     return manifest
 
 
 def routes(manifest):
     result = [{'url': '/readings/', 'file': 'index.html'}, {'url': '/4484/', 'file': LEGACY_FILE}]
+    if manifest.get('version') == 5:
+        result.extend([{'url': '/', 'file': 'index.html'}, {'url': '/sitemap-new.xml', 'file': 'sitemap-new.xml'}])
     result.extend({'url': '/posts/' + p['slug'] + '/', 'file': 'posts/' + p['slug'] + '/index.html'}
                   for p in manifest['posts'] if p['id'] != ARTICLE)
     for name in sorted(manifest['files']):
@@ -71,7 +89,7 @@ def routes(manifest):
 
 
 def preserve_articles(previous, incoming):
-    if incoming.get('version') != 4:
+    if incoming.get('version') not in (4, 5):
         return
     old = previous.get('posts', [{'id': ARTICLE, 'slug': '4484'}])
     new = {p['id']: p['slug'] for p in incoming['posts']}

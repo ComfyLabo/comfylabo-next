@@ -10,7 +10,7 @@ on:
       action:
         type: choice
         description: Build only, or publish the separately approved production article
-        options: [build, build-collection, publish-production]
+        options: [build, build-collection, build-home, publish-production]
         default: build
 
 permissions:
@@ -50,6 +50,7 @@ jobs:
         run: |
           SCOPE="$COMFYLABO_PRODUCTION_AUTO_DEPLOY"
           if [ "$REQUESTED_ACTION" = build-collection ]; then SCOPE=new-articles; fi
+          if [ "$REQUESTED_ACTION" = build-home ]; then SCOPE=new-articles-home; fi
           case "$SCOPE" in
             disabled|obsidian-4484)
               npm run article:production:build
@@ -59,6 +60,10 @@ jobs:
               npm run articles:production:build
               echo 'collection=true' >> "$GITHUB_OUTPUT"
               ;;
+            new-articles-home)
+              npm run articles:production:build -- --home
+              echo 'collection=home' >> "$GITHUB_OUTPUT"
+              ;;
             *) echo 'Invalid production scope' >&2; exit 1 ;;
           esac
       - name: Package public content only
@@ -67,14 +72,16 @@ jobs:
           COLLECTION: ${{ steps.build.outputs.collection }}
         shell: bash
         run: |
-          if [ "$COLLECTION" = true ]; then
+          if [ "$COLLECTION" = home ]; then
+            python3 -B scripts/production_bundle.py "$RELEASE" .mvp/production-bundle --home
+          elif [ "$COLLECTION" = true ]; then
             python3 -B scripts/production_bundle.py "$RELEASE" .mvp/production-bundle --collection
           else
             python3 -B scripts/production_bundle.py "$RELEASE" .mvp/production-bundle
           fi
       - name: Publish production bundle without SSH or Sanity write credentials
         if: >-
-          (env.COMFYLABO_PRODUCTION_AUTO_DEPLOY == 'obsidian-4484' || env.COMFYLABO_PRODUCTION_AUTO_DEPLOY == 'new-articles') &&
+          (env.COMFYLABO_PRODUCTION_AUTO_DEPLOY == 'obsidian-4484' || env.COMFYLABO_PRODUCTION_AUTO_DEPLOY == 'new-articles' || env.COMFYLABO_PRODUCTION_AUTO_DEPLOY == 'new-articles-home') &&
           (github.event_name == 'repository_dispatch' || inputs.action == 'publish-production')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,7 +90,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$COMFYLABO_PRODUCTION_AUTO_DEPLOY" = new-articles ]; then
+          if [ "$COMFYLABO_PRODUCTION_AUTO_DEPLOY" = new-articles ] || [ "$COMFYLABO_PRODUCTION_AUTO_DEPLOY" = new-articles-home ]; then
             TAG=comfylabo-production-collection
           else
             TAG=comfylabo-production-4484

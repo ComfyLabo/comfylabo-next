@@ -51,32 +51,46 @@ def expected_routing(before, files, directory, manifest=None):
         raise ValueError('Unexpected original routing')
     newline = '\r\n' if '\r\n' in text else '\n'
     block = ['# BEGIN ComfyLabo article 4484', 'RewriteRule ^' + NAMESPACE + '(?:/|$) - [R=404,END]']
-    if manifest and manifest.get('version') == 4:
+    is_collection = manifest and manifest.get('version') in (4, 5)
+    is_home = manifest and manifest.get('version') == 5
+    if is_collection:
         from production_collection import routes as collection_routes
         if re.search(r'^RewriteCond %\{REQUEST_URI\} \^/(?:posts|readings)(?:/|\$)', text, re.M):
             raise ValueError('Existing routes conflict with new collection')
+        if is_home and re.search(r'^RewriteCond %\{REQUEST_URI\} \^/sitemap[^\r\n]*new', text, re.M):
+            raise ValueError('Existing sitemap route conflicts with homepage')
         routes = collection_routes(manifest)
     else:
         routes = [{'url': '/4484/' if name == 'index.html' else '/4484/' + name, 'file': name} for name in sorted(files)]
     for route in routes:
         url, name = route['url'], route['file']
         block.extend(['RewriteCond %{REQUEST_URI} ^' + url.replace('.', '\\.') + '$', 'RewriteRule ^ "/' + directory + '/' + name + '" [END]'])
-    if manifest and manifest.get('version') == 4:
+    if is_collection:
         for route in routes:
-            if route['url'].endswith('/') and route['url'] != '/4484/':
+            if route['url'].endswith('/') and route['url'] not in ('/4484/', '/'):
                 short = route['url'][:-1]
                 block.extend(['RewriteCond %{REQUEST_URI} ^' + short + '$', 'RewriteRule ^ https://comfylabo.com' + route['url'] + ' [R=301,END]'])
     block.append('# END ComfyLabo article 4484')
     m = matches[0]
-    return (text[:m.start()] + newline.join(block) + text[m.end():]).encode('utf-8'), routes, re.search(r'"(/[^"\n]+)"', m.group()).group(1)
+    replacement = text[:m.start()] + newline.join(block) + text[m.end():]
+    if is_home:
+        home_pattern = r'^RewriteCond %\{REQUEST_URI\} \^/\$\r?\nRewriteRule \^ "/_comfy_release_[a-f0-9]+/public-files\.review/index\.html" \[END\](?:\r?\n|$)'
+        if len(re.findall(r'^RewriteCond %\{REQUEST_URI\} \^/\$\r?$', text, re.M)) != 1:
+            raise ValueError('Expected exactly one legacy homepage route')
+        replacement, count = re.subn(home_pattern, '', replacement, flags=re.M)
+        if count != 1:
+            raise ValueError('Legacy homepage route differs; inspect before switching')
+    return replacement.encode('utf-8'), routes, re.search(r'"(/[^"\n]+)"', m.group()).group(1)
 
 
-def validate_article(files, collection=False):
+def validate_article(files, collection=False, home=False):
+    if home and not collection:
+        raise ValueError('Homepage requires collection scope')
     raw = files['manifest.json']
     manifest = json.loads(raw.decode('utf-8'))
-    if collection and manifest.get('version') == 4:
+    if collection and manifest.get('version') in (4, 5):
         from production_collection import validate
-        return validate(files)
+        return validate(files, home)
     source = manifest.get('source', {})
     if (manifest.get('version') != 3 or manifest.get('kind') != 'production-article-candidate' or manifest.get('target') != URL or
             manifest.get('postId') != ARTICLE or manifest.get('slug') != '4484' or
@@ -97,7 +111,7 @@ def validate_article(files, collection=False):
     return manifest
 
 
-def load_package(package, collection=False):
+def load_package(package, collection=False, home=False):
     package = Path(package)
     if package.is_symlink() or not package.is_dir():
         raise ValueError('Unexpected package')
@@ -105,14 +119,15 @@ def load_package(package, collection=False):
     manifest = json.loads(raw.decode('utf-8'))
     names = manifest.get('files', {})
     if collection:
-        from production_collection import allowed_file
+        from production_collection import allowed_file as collection_file
+        allowed_file = lambda n: collection_file(n, home)
     else:
         allowed_file = lambda n: n in BASE or IMAGE.fullmatch(n)
     if not isinstance(names, dict) or any(not allowed_file(n) for n in names):
         raise ValueError('Unexpected file names')
     article = {'manifest.json': raw}
     article.update({name: regular(package / name) for name in names})
-    validate_article(article, collection)
+    validate_article(article, collection, home)
     files = {name: article[name] for name in names}
     plan = json.loads(regular(package / 'plan.json').decode('utf-8'))
     version = digest(raw)

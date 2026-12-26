@@ -17,20 +17,21 @@ function dateLabel(value) {
   return new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Tokyo" }).format(new Date(value));
 }
 
-function renderIndex(posts, cssVersion, production = false) {
+function renderIndex(posts, cssVersion, production = false, home = false) {
+  const assets = home ? '/readings/' : './';
   return "<!doctype html>\n" + renderToStaticMarkup(h("html", { lang: "ja" },
     h("head", null,
       h("meta", { charSet: "utf-8" }),
       h("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
       h("meta", { name: "robots", content: production ? "max-image-preview:large" : "noindex, nofollow" }),
-      production ? h('link', {rel: 'canonical', href: SITE + '/readings/'}) : null,
+      production ? h('link', {rel: 'canonical', href: SITE + (home ? '/' : '/readings/')}) : null,
       h("title", null, "記事一覧 | ComfyLabo"),
-      h("link", { rel: "stylesheet", href: `./styles.css?v=${cssVersion}` }),
+      h("link", { rel: "stylesheet", href: `${assets}styles.css?v=${cssVersion}` }),
     ),
     h("body", null, h("main", null,
       production ? null : h("p", { className: "preview-note" }, "新システムの表示確認用"),
       h("header", null,
-        h("img", { className: "logo", src: "./comfylabo-logo.jpg", alt: "ComfyLabo", width: 1179, height: 883 }),
+        h("img", { className: "logo", src: `${assets}comfylabo-logo.jpg`, alt: "ComfyLabo", width: 1179, height: 883 }),
         h("h1", null, "読みもの"),
         h("p", { className: "list-intro" }, "ComfyLaboの記事一覧です。"),
       ),
@@ -51,7 +52,9 @@ export async function buildBlogRelease(input, {
   imageOptions,
   source = { kind: "local" },
   production = false,
+  home = false,
 } = {}) {
+  if (typeof home !== 'boolean' || (home && !production)) throw Error('本番トップは明示した本番生成だけで有効です。');
   if (!Array.isArray(input) || !input.length || input.length > (production ? 101 : 100)) throw new Error("公開記事の件数が不正です。");
   let legacyMetadata;
   if (production) {
@@ -79,13 +82,17 @@ export async function buildBlogRelease(input, {
   const styles = await readFile(path.join(root, "app/mvp/export.css"));
   const cssVersion = hash(styles).slice(0, 12);
   const files = {
-    "index.html": Buffer.from(renderIndex(posts, cssVersion, production)),
+    "index.html": Buffer.from(renderIndex(posts, cssVersion, production, home)),
     "styles.css": styles,
     "comfylabo-logo.jpg": await readFile(path.join(root, "public/comfylabo-logo.jpg")),
   };
+  if (home) {
+    const urls = ['/', ...posts.map(articleRoute)].map(route => `<url><loc>${SITE}${route}</loc></url>`).join('');
+    files['sitemap-new.xml'] = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`);
+  }
   for (const post of posts) {
     const metadata = production ? collectionMetadata(post, legacyMetadata) : undefined;
-    const collected = await collectArticleImages(renderArticle(post, !production, cssVersion, production ? '/readings/' : "../../",
+    const collected = await collectArticleImages(renderArticle(post, !production, cssVersion, production ? (home ? '/' : '/readings/') : "../../",
       production ? SITE + articleRoute(post) : undefined, metadata), imageOptions);
     let html = collected.html;
     const assetPrefix = production ? '/readings/' : '../../';
@@ -106,7 +113,7 @@ export async function buildBlogRelease(input, {
   const staging = await mkdtemp(path.join(releaseDirectory, ".building-"));
   try {
     const legacy = production ? posts.find(p => p._id === LEGACY_ID) : null;
-    const manifest = { version: production ? 4 : 2, kind: production ? 'production-collection' : "article-list", source,
+    const manifest = { version: production ? (home ? 5 : 4) : 2, kind: production ? (home ? 'production-collection-home' : 'production-collection') : "article-list", source,
       ...(production ? {target: SITE, postId: LEGACY_ID, revision: legacy._rev} : {}),
       posts: posts.map((post) => ({ id: post._id, revision: post._rev, slug: post.slug,
         ...(production && post._id !== LEGACY_ID ? {publicationSystem: post.publicationSystem} : {})})), files: {} };
