@@ -21,14 +21,15 @@ test("記事追加で一覧と個別ページを生成し、全リンクとフ�
     assert.ok(index.includes("2026年11月25日"));
     assert.ok(index.includes("&lt;script&gt;"));
     assert.ok(!index.includes("<script>"));
+    const manifest = JSON.parse(await readFile(path.join(release, "manifest.json"), "utf8"));
+    assert.ok(index.includes(`src="./comfylabo-logo.jpg?v=${manifest.files["comfylabo-logo.jpg"].slice(0, 12)}"`));
     for (const slug of ["welcome", "next"]) {
       const article = await readFile(path.join(release, `posts/${slug}/index.html`), "utf8");
       assert.ok(article.includes('href="../../"'));
       assert.ok(article.includes('href="../../styles.css?v='));
-      assert.ok(article.includes('src="../../comfylabo-logo.jpg"'));
+      assert.ok(article.includes(`src="../../comfylabo-logo.jpg?v=${manifest.files["comfylabo-logo.jpg"].slice(0, 12)}"`));
       assert.ok(article.includes('content="noindex, nofollow"'));
     }
-    const manifest = JSON.parse(await readFile(path.join(release, "manifest.json"), "utf8"));
     for (const [file, digest] of Object.entries(manifest.files)) {
       assert.equal(createHash("sha256").update(await readFile(path.join(release, file))).digest("hex"), digest);
     }

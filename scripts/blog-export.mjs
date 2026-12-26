@@ -17,7 +17,7 @@ function dateLabel(value) {
   return new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Tokyo" }).format(new Date(value));
 }
 
-function renderIndex(posts, cssVersion, production = false, home = false) {
+function renderIndex(posts, cssVersion, production = false, home = false, logoVersion) {
   const assets = home ? '/readings/' : './';
   return "<!doctype html>\n" + renderToStaticMarkup(h("html", { lang: "ja" },
     h("head", null,
@@ -31,9 +31,9 @@ function renderIndex(posts, cssVersion, production = false, home = false) {
     h("body", null, h("main", null,
       production ? null : h("p", { className: "preview-note" }, "新システムの表示確認用"),
       h("header", null,
-        h("img", { className: "logo", src: `${assets}comfylabo-logo.jpg`, alt: "ComfyLabo", width: 1179, height: 883 }),
-        h("h1", null, "読みもの"),
-        h("p", { className: "list-intro" }, "ComfyLaboの記事一覧です。"),
+        h("img", { className: "logo", src: `${assets}comfylabo-logo.jpg?v=${logoVersion}`, alt: "ComfyLabo", width: 1536, height: 1024 }),
+        h("h1", null, "暮らしに、少しの余白を。"),
+        h("p", { className: "list-intro" }, "AIと小さな投資、日々の工夫を実際に試しながら、時間・お金・心のゆとりを探すブログです。"),
       ),
       h("section", { className: "post-list", "aria-label": "記事一覧" },
         h("p", { className: "post-count" }, `全${posts.length}記事`),
@@ -81,10 +81,12 @@ export async function buildBlogRelease(input, {
   );
   const styles = await readFile(path.join(root, "app/mvp/export.css"));
   const cssVersion = hash(styles).slice(0, 12);
+  const logo = await readFile(path.join(root, "public/comfylabo-logo.jpg"));
+  const logoVersion = hash(logo).slice(0, 12);
   const files = {
-    "index.html": Buffer.from(renderIndex(posts, cssVersion, production, home)),
+    "index.html": Buffer.from(renderIndex(posts, cssVersion, production, home, logoVersion)),
     "styles.css": styles,
-    "comfylabo-logo.jpg": await readFile(path.join(root, "public/comfylabo-logo.jpg")),
+    "comfylabo-logo.jpg": logo,
   };
   if (home) {
     const urls = ['/', ...posts.map(articleRoute)].map(route => `<url><loc>${SITE}${route}</loc></url>`).join('');
@@ -102,6 +104,7 @@ export async function buildBlogRelease(input, {
         .replaceAll(`href="./${name}"`, `href="${assetPrefix}${name}"`);
     }
     html = html.replace(`href="./styles.css?v=${cssVersion}"`, `href="${assetPrefix}styles.css?v=${cssVersion}"`);
+    html = html.replace(`src="${assetPrefix}comfylabo-logo.jpg"`, `src="${assetPrefix}comfylabo-logo.jpg?v=${logoVersion}"`);
     files[production && post._id === LEGACY_ID ? 'legacy/4484/index.html' : articlePath(post.slug)] = Buffer.from(html);
     Object.assign(files, collected.files);
     if (Object.values(files).reduce((sum, bytes) => sum + bytes.length, 0) > 10 * 1024 * 1024) {

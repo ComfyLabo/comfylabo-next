@@ -28,7 +28,7 @@ test('本番一覧は既存URLを維持し、新しいURL・正規URL・共有�
     assert.ok(!listing.includes('noindex'));
     const html = await readFile(path.join(release, 'posts/new-article/index.html'), 'utf8');
     assert.ok(html.includes('href="/readings/"'));
-    assert.ok(html.includes('src="/readings/comfylabo-logo.jpg"'));
+    assert.ok(html.includes(`src="/readings/comfylabo-logo.jpg?v=${manifest.files["comfylabo-logo.jpg"].slice(0, 12)}"`));
     assert.ok(html.includes('href="/readings/styles.css?v='));
     assert.ok(html.includes('https://comfylabo.com/posts/new-article/'));
     assert.ok(html.includes('新しい記事の説明'));

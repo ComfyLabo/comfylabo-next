@@ -18,8 +18,8 @@ export default function SiteLayout({
             <Image
               src="/comfylabo-logo.jpg"
               alt="ComfyLabo"
-              width={1179}
-              height={883}
+              width={1536}
+              height={1024}
               className="h-auto w-36 sm:w-44"
               unoptimized
             />

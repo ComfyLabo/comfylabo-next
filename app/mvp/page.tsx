@@ -56,8 +56,8 @@ export default async function MvpPage() {
             <Image
               src="/comfylabo-logo.jpg"
               alt="ComfyLabo"
-              width={1179}
-              height={883}
+              width={1536}
+              height={1024}
               className="h-auto w-52 sm:w-60"
               unoptimized
             />

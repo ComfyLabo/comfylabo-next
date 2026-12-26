@@ -43,6 +43,7 @@ test("記事・CSS・ロゴを生成し、失敗時と再生成時に以前の�
     assert.ok(!html.includes("<script"));
     assert.ok(!html.includes("/_next/"));
     const manifest = JSON.parse(await readFile(path.join(first, "manifest.json"), "utf8"));
+    assert.ok(html.includes(`src="./comfylabo-logo.jpg?v=${manifest.files["comfylabo-logo.jpg"].slice(0, 12)}"`));
     // CSS更新時は読み込みURLも変え、ブラウザーに古いデザインを残さない。
     assert.ok(html.includes(`href="./styles.css?v=${manifest.files["styles.css"].slice(0, 12)}"`));
     for (const [name, hash] of Object.entries(manifest.files)) {

@@ -39,7 +39,7 @@ export function renderArticle(post, preview, styleVersion, homeHref, canonicalUr
         preview ? h("p", { className: "preview-note" }, "新システムの表示確認用") : null,
         h("article", { "aria-labelledby": "article-title" },
           h("header", null,
-            h("img", { className: "logo", src: "./comfylabo-logo.jpg", alt: "ComfyLabo", width: 1179, height: 883, loading: "lazy" }),
+            h("img", { className: "logo", src: "./comfylabo-logo.jpg", alt: "ComfyLabo", width: 1536, height: 1024, loading: "lazy" }),
             h("h1", { id: "article-title" }, post.title),
           ),
           homeHref ? h("nav", { className: "article-nav", "aria-label": "記事の移動" }, h("a", { href: homeHref }, "← 記事一覧へ")) : null,
@@ -77,13 +77,14 @@ export async function buildPostRelease(post, {
     throw new Error("本番メタデータの対象URLが一致しません。");
   }
   const styles = await readFile(path.join(root, "app/mvp/export.css"));
+  const logo = await readFile(logoPath);
   const { html, files: images } = await collectArticleImages(
     renderArticle(post, preview, hash(styles).slice(0, 12), productionUrl ? "/" : undefined, productionUrl, productionMetadata), imageOptions,
   );
   const files = {
-    "index.html": Buffer.from(html),
+    "index.html": Buffer.from(html.replace('src="./comfylabo-logo.jpg"', `src="./comfylabo-logo.jpg?v=${hash(logo).slice(0, 12)}"`)),
     "styles.css": styles,
-    "comfylabo-logo.jpg": await readFile(logoPath),
+    "comfylabo-logo.jpg": logo,
     ...Object.fromEntries(Object.entries(images).sort(([a], [b]) => a.localeCompare(b))),
   };
   if (Object.values(files).some((value) => value.length === 0)) throw new Error("成果物が空です。");

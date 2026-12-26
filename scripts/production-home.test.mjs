@@ -19,14 +19,14 @@ test('本番トップを明示すると互換一覧・旧URL・素材URLを維�
     assert.equal(manifest.kind, 'production-collection-home');
     const index = await readFile(path.join(dir, 'index.html'), 'utf8');
     assert.ok(index.includes('rel="canonical" href="https://comfylabo.com/"'));
-    assert.ok(index.includes('src="/readings/comfylabo-logo.jpg"'));
+    assert.ok(index.includes(`src="/readings/comfylabo-logo.jpg?v=${manifest.files["comfylabo-logo.jpg"].slice(0, 12)}"`));
     assert.ok(index.includes('href="/readings/styles.css?v='));
     assert.ok(index.includes('href="/4484/"'));
     assert.ok(index.includes('href="/posts/home-new/"'));
     assert.ok(!index.includes('noindex'));
     const article = await readFile(path.join(dir, 'posts/home-new/index.html'), 'utf8');
     assert.ok(article.includes('href="/"'));
-    assert.ok(article.includes('src="/readings/comfylabo-logo.jpg"'));
+    assert.ok(article.includes(`src="/readings/comfylabo-logo.jpg?v=${manifest.files["comfylabo-logo.jpg"].slice(0, 12)}"`));
     assert.ok(article.includes('https://comfylabo.com/posts/home-new/'));
     const sitemap = await readFile(path.join(dir, 'sitemap-new.xml'), 'utf8');
     assert.deepEqual([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]).sort(),
