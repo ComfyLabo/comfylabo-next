@@ -30,6 +30,7 @@ test('新規本番記事の取得は固定Sanityの匿名公開クエリだけ�
       assert.equal(url.searchParams.get('perspective'), 'published');
       assert.match(url.searchParams.get('query'), /publicationSystem == "comfylabo-next"/);
       assert.match(url.searchParams.get('query'), /versions\.\*\*/);
+      assert.match(url.searchParams.get('query'), /mainImage/);
       assert.ok(!options.headers?.Authorization);
       return Response.json({result: [post]});
     };

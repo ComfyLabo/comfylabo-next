@@ -25,7 +25,7 @@ export async function fetchNewProductionPosts() {
   if (process.env.NEXT_PUBLIC_SANITY_PROJECT_ID !== '0lwnb6yi' || process.env.NEXT_PUBLIC_SANITY_DATASET !== 'production') {
     throw Error('新規公開記事の取得元が承認対象と異なります。');
   }
-  const posts = await queryPublished(`*[_type == "post" && publicationSystem == "comfylabo-next" && !(_id in path("drafts.**")) && !(_id in path("versions.**"))] | order(coalesce(publishedAt, _createdAt) desc, _id asc)[0...101]{_id,_rev,title,"slug":slug.current,"body":coalesce(markdownBody,body),"author":author->name,publishedAt,_createdAt,category,seoDescription,publicationSystem}`);
+  const posts = await queryPublished(`*[_type == "post" && publicationSystem == "comfylabo-next" && !(_id in path("drafts.**")) && !(_id in path("versions.**"))] | order(coalesce(publishedAt, _createdAt) desc, _id asc)[0...101]{_id,_rev,title,"slug":slug.current,"body":coalesce(markdownBody,body),"author":author->name,publishedAt,_createdAt,category,seoDescription,mainImage,publicationSystem}`);
   // Empty means there are no eligible new articles, not an instruction to empty the live site.
   return validateNewProductionPosts(posts);
 }

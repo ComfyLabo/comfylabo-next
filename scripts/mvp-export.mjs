@@ -30,6 +30,7 @@ export function renderArticle(post, preview, styleVersion, homeHref, canonicalUr
         metadata ? h("meta", {name: "description", content: metadata.description}) : null,
         metadata ? h("meta", {name: "robots", content: "max-image-preview:large"}) : null,
         ...(metadata ? Object.entries(metadata.openGraph).map(([property, content]) => h("meta", {key: property, property, content})) : []),
+        ...Object.entries(metadata?.twitter || {}).map(([name, content]) => h("meta", {key: name, name, content})),
         metadata ? h("script", {type: "application/ld+json", dangerouslySetInnerHTML: {
           __html: JSON.stringify(metadata.structuredData).replaceAll('<', '\\u003c'),
         }}) : null,
