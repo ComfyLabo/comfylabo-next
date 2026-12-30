@@ -19,11 +19,11 @@ COLLECTION_ASSETS = 'https://github.com/ComfyLabo/comfylabo-next/releases/downlo
 BOOTSTRAP = 'bc9be8f7a04aa98fca7403483d4b2645c02e108d09f0ccaf4e3a0f5a9f3863c1'
 # Keep the documented pre-home recovery point as well as the initial release.
 HOME_RECOVERY = 'c46674bc09d55203198a743308fc0f536aa154304da535548ba475019aa5b8b4'
-STORAGE_LIMIT = 100 * 1024 * 1024
+STORAGE_LIMIT = 256 * 1024 * 1024
 RESERVE = 65536
 ARCHIVE_DAYS = 30
 ARCHIVE_COUNT = 5
-ARCHIVE_BYTES = 100 * 1024 * 1024
+ARCHIVE_BYTES = 128 * 1024 * 1024
 
 
 class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
