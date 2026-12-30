@@ -65,6 +65,25 @@ class ProductionPullTest(unittest.TestCase):
         self.assertIn('updated:', self.apply())
         return pull.load_state(self.private)['current']
 
+    def test_retention_policy_is_configurable_and_fails_closed(self):
+        path = self.private / 'policy.json'
+        policy = dict(pull.POLICY, storageMiB=512, archiveMiB=384)
+        path.write_text(json.dumps(policy))
+        self.assertEqual(pull.load_retention_policy(path), policy)
+        for invalid in [0, -1, True, 1.5, '512', None]:
+            path.write_text(json.dumps(dict(policy, storageMiB=invalid)))
+            with self.assertRaises(ValueError):
+                pull.load_retention_policy(path)
+        for invalid in [{}, dict(policy, unexpected=1)]:
+            path.write_text(json.dumps(invalid))
+            with self.assertRaises(ValueError):
+                pull.load_retention_policy(path)
+        path.unlink()
+        path.symlink_to(self.fixture.legacy)
+        with self.assertRaises(ValueError):
+            pull.load_retention_policy(path)
+        self.assertEqual(self.fixture.legacy.read_bytes(), b'Original article')
+
     def test_automatic_retention_and_rollback(self):
         first, second, third = [self.publish(n) for n in range(3)]
         root = pull.archive_root(self.private)

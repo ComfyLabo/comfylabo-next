@@ -19,11 +19,25 @@ COLLECTION_ASSETS = 'https://github.com/ComfyLabo/comfylabo-next/releases/downlo
 BOOTSTRAP = 'bc9be8f7a04aa98fca7403483d4b2645c02e108d09f0ccaf4e3a0f5a9f3863c1'
 # Keep the documented pre-home recovery point as well as the initial release.
 HOME_RECOVERY = 'c46674bc09d55203198a743308fc0f536aa154304da535548ba475019aa5b8b4'
-STORAGE_LIMIT = 256 * 1024 * 1024
 RESERVE = 65536
-ARCHIVE_DAYS = 30
-ARCHIVE_COUNT = 5
-ARCHIVE_BYTES = 128 * 1024 * 1024
+
+
+def load_retention_policy(path):
+    if path.lstat().st_nlink != 1:
+        raise ValueError('Linked retention policy')
+    policy = json.loads(regular(path))
+    keys = {'storageMiB', 'archiveMiB', 'archiveDays', 'archiveCount'}
+    if (not isinstance(policy, dict) or set(policy) != keys or
+            any(type(value) is not int or value <= 0 for value in policy.values())):
+        raise ValueError('Invalid retention policy')
+    return policy
+
+
+POLICY = load_retention_policy(Path(__file__).with_name('production-retention.json'))
+STORAGE_LIMIT = POLICY['storageMiB'] * 1024 * 1024
+ARCHIVE_BYTES = POLICY['archiveMiB'] * 1024 * 1024
+ARCHIVE_DAYS = POLICY['archiveDays']
+ARCHIVE_COUNT = POLICY['archiveCount']
 
 
 class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
