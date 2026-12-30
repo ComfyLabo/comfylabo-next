@@ -60,6 +60,147 @@ class ProductionPullTest(unittest.TestCase):
     def apply(self, verify=lambda plan, files: None):
         return pull.apply(self.private, self.public, self.fetch, verify)
 
+    def publish(self, number):
+        self.make_article('test-' + str(number), b'<html>Article</html>', b'x' * 4000)
+        self.assertIn('updated:', self.apply())
+        return pull.load_state(self.private)['current']
+
+    def test_automatic_retention_and_rollback(self):
+        first, second, third = [self.publish(n) for n in range(3)]
+        root = pull.archive_root(self.private)
+        self.assertEqual([p.name for p in root.iterdir()], [first])
+        self.assertEqual(pull.dry_run_retention(self.private, self.public)['archive'], [])
+        self.assertEqual(self.apply(), 'No new production release')
+        for version in (pull.BOOTSTRAP, second, third):
+            pull.verified_pair(self.private / 'incoming' / version, self.public / deploy.NAMESPACE / version, version)
+        pull.rollback(self.private, self.public, lambda p, f: None)
+        self.assertEqual(pull.load_state(self.private)['current'], second)
+        self.assertEqual(pull.load_state(self.private)['previous'], third)
+        self.assertEqual(self.fixture.legacy.read_bytes(), b'Original article')
+
+    def test_preflight_only_moves_enough_and_failed_candidate_is_preserved(self):
+        with patch.object(pull, 'retention'):
+            first, second, third = [self.publish(n) for n in range(3)]
+        self.make_article('new-4', b'<html>Fourth</html>', b'y' * 4000)
+        previous = self.config.read_bytes()
+        used = pull.storage_bytes(self.private, self.public)
+        _, routes, package = pull.prepared_package(self.files, self.fixture.before)
+        required = sum(map(len, package.values())) + sum(len(self.files[r['file']]) for r in routes['routes']) + pull.RESERVE
+        with patch.object(pull, 'STORAGE_LIMIT', used + required - 1000):
+            with self.assertRaisesRegex(ValueError, 'HTTPS'):
+                self.apply(lambda p, f: self.fail_http())
+        self.assertTrue((pull.archive_root(self.private) / first).is_dir())
+        self.assertEqual(self.config.read_bytes(), previous)
+        self.assertEqual(pull.load_state(self.private)['current'], third)
+        self.assertTrue((self.private / 'incoming' / second).exists())
+        self.assertTrue((self.private / 'incoming' / deploy.digest(self.files['manifest.json'])).exists())
+
+    def fail_http(self):
+        raise ValueError('HTTPS check failed')
+
+    def test_dry_run_and_archive_limits(self):
+        with patch.object(pull, 'retention'):
+            versions = [self.publish(n) for n in range(5)]
+        root = pull.archive_root(self.private)
+        manual = root.parent / 'manual'
+        manual.parent.mkdir(mode=0o700)
+        manual.mkdir()
+        (manual / 'backup').write_bytes(b'backup')
+        before = pull.inventory(self.private)
+        with patch.object(pull, 'ARCHIVE_COUNT', 2):
+            report = pull.dry_run_retention(self.private, self.public)
+            self.assertEqual(report['archive'], versions[:3])
+            self.assertEqual(report['expire'], versions[:1])
+            self.assertFalse(root.exists())
+            self.assertEqual(pull.inventory(self.private), before)
+            self.publish(5)
+        self.assertEqual(len(list(root.iterdir())), 2)
+        self.assertEqual((manual / 'backup').read_bytes(), b'backup')
+        with patch.object(pull, 'ARCHIVE_BYTES', 1):
+            self.assertEqual(len(pull.dry_run_retention(self.private, self.public)['expire']), 2)
+            self.apply()
+        self.assertEqual(list(root.iterdir()), [])
+        self.publish(6)
+        with patch.object(pull.time, 'time', return_value=pull.time.time() + 31 * 86400):
+            self.apply()
+            self.apply()
+        self.assertEqual(list(root.iterdir()), [])
+        self.assertEqual((manual / 'backup').read_bytes(), b'backup')
+
+    def test_symlink_and_tampering_stop_pruning(self):
+        first = self.publish(1)
+        self.publish(2)
+        self.publish(3)
+        path = pull.archive_root(self.private) / first / 'public' / 'index.html'
+        path.unlink()
+        path.symlink_to(self.fixture.legacy)
+        with patch.object(pull, 'ARCHIVE_BYTES', 1), self.assertRaises(ValueError):
+            self.apply()
+        self.assertEqual(self.fixture.legacy.read_bytes(), b'Original article')
+        path.unlink()
+        path.write_bytes(b'altered')
+        with patch.object(pull, 'ARCHIVE_BYTES', 1), self.assertRaises(ValueError):
+            self.apply()
+        self.assertEqual(path.read_bytes(), b'altered')
+
+    def test_interrupted_move_restores_both_copies(self):
+        first = self.publish(1)
+        self.publish(2)
+        with patch.object(pull, 'atomic_config', side_effect=self.fail_receipt):
+            current = self.publish(3)
+        self.assertEqual(pull.load_state(self.private)['current'], current)
+        pull.verified_pair(self.private / 'incoming' / first, self.public / deploy.NAMESPACE / first, first)
+        self.assertIn('retention stopped', (self.private / 'automatic.log').read_text())
+
+    def fail_receipt(self, path, *args):
+        if path.name == 'receipt.json':
+            raise OSError('receipt write failed')
+        deploy.atomic_config(path, *args)
+
+    def test_impossible_reservation_does_not_move_anything(self):
+        with patch.object(pull, 'retention'):
+            self.publish(1)
+            self.publish(2)
+            self.publish(3)
+        with patch.object(pull, 'STORAGE_LIMIT', 1), self.assertRaises(ValueError):
+            self.publish(4)
+        self.assertFalse(pull.archive_root(self.private).exists())
+        self.assertEqual(len(list((self.private / 'incoming').iterdir())), 4)
+
+    def test_protected_and_unknown_versions_never_retired(self):
+        with patch.object(pull, 'retention'):
+            first, second, third = [self.publish(n) for n in range(3)]
+        with patch.object(pull, 'HOME_RECOVERY', first):
+            report = pull.dry_run_retention(self.private, self.public)
+            self.assertEqual(report['archive'], [])
+            self.assertEqual(set(report['protected']), {first, second, third, pull.BOOTSTRAP})
+        state = pull.load_state(self.private)
+        report = pull.retention(self.private, self.public, state, candidate=first, dry_run=True)
+        self.assertEqual(report['archive'], [])
+        with (self.private / '.automatic.lock').open('rb') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError):
+                pull.dry_run_retention(self.private, self.public)
+        with patch.object(pull, 'successful_versions', return_value=[]):
+            self.assertEqual(pull.dry_run_retention(self.private, self.public)['archive'], [])
+
+    def test_failed_archive_destination_and_low_disk_stop_before_switch(self):
+        with patch.object(pull, 'retention'):
+            first, second, third = [self.publish(n) for n in range(3)]
+        root = pull.archive_root(self.private)
+        root.parent.mkdir(mode=0o700)
+        root.symlink_to(self.fixture.legacy.parent, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            pull.dry_run_retention(self.private, self.public)
+        root.unlink()
+        before = self.config.read_bytes()
+        with patch.object(pull.shutil, 'disk_usage') as disk:
+            disk.return_value.free = 0
+            with self.assertRaisesRegex(ValueError, 'filesystem space'):
+                self.publish(4)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.fixture.legacy.read_bytes(), b'Original article')
+
     def test_two_updates_and_rollback_do_not_reapply_or_change_other_routes(self):
         original = self.config.read_bytes()
         def verify(plan, files):
