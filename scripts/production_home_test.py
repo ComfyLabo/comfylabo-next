@@ -82,6 +82,19 @@ class HomepageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pull.rollback(self.private, self.public, lambda p,f:None, collection=True, home=True, version='../outside')
 
+    def test_home_retention_keeps_pre_home_recovery_and_legacy(self):
+        with patch.object(pull, 'HOME_RECOVERY', self.v4_version):
+            for revision in range(9):
+                self.make_home('home-' + str(revision))
+                self.apply()
+            root = pull.archive_root(self.private)
+            self.assertEqual(len(list(root.iterdir())), pull.ARCHIVE_COUNT)
+            self.assertEqual(pull.dry_run_retention(self.private, self.public)['expire'], [])
+            self.assertEqual(self.fixture.fixture.fixture.legacy.read_bytes(), b'Original article')
+            pull.rollback(self.private, self.public, lambda p, f: None, collection=True, home=True,
+                          version=self.v4_version)
+            self.assertEqual(self.config.read_bytes(), self.baseline)
+
     def test_explicit_scope_and_new_format_required(self):
         with self.assertRaises(ValueError):
             bundle.unpack(self.fixture.fixture.archive, collection=True)
