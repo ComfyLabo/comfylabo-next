@@ -215,11 +215,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def read_public(url):
+def read_public(url, expected_type=None):
     req = urllib.request.Request(url, headers={'User-Agent': 'ComfyLabo-production-check', 'Cache-Control': 'no-cache'})
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=15) as response:
         if response.status != 200:
             raise ValueError('Unexpected HTTP response')
+        if expected_type and response.headers.get_content_type() != expected_type:
+            raise ValueError('Unexpected public image content type')
         data = response.read(BUNDLE_BYTES + 1)
     if len(data) > BUNDLE_BYTES:
         raise ValueError('Unexpected response size')
@@ -228,7 +230,8 @@ def read_public(url):
 
 def verify_public(plan, files):
     for route in plan['routes']:
-        if digest(read_public('https://comfylabo.com' + route['url'])) != digest(files[route['file']]):
+        expected_type = 'image/webp' if route['file'].endswith('.webp') else None
+        if digest(read_public('https://comfylabo.com' + route['url'], expected_type)) != digest(files[route['file']]):
             raise ValueError('Public content differs')
 
 

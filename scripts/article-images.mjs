@@ -104,6 +104,7 @@ export async function collectArticleImages(html, {
     throw new Error("本文画像のSanity接続先を確認してください。");
   }
   const files = {};
+  const imageAliases = new Map();
   let outputTotal = 0;
   const budget = {total: 0};
   for (const source of sources) {
@@ -120,9 +121,18 @@ export async function collectArticleImages(html, {
     if (outputTotal > MAX_TOTAL_BYTES) throw Error("公開用画像の容量上限を超えています。");
     const format = imageFormat(bytes);
     const name = `image-${createHash("sha256").update(bytes).digest("hex")}.${format}`;
+    if (bytes !== original) {
+      const oldName = `image-${createHash("sha256").update(original).digest("hex")}.${imageFormat(original)}`;
+      if (oldName !== name) {
+        if (imageAliases.has(oldName) && imageAliases.get(oldName) !== name) {
+          throw new Error("旧画像URLの対応先が重複しています。");
+        }
+        imageAliases.set(oldName, name);
+      }
+    }
     files[name] = bytes;
     html = html.replaceAll(`src="${source}"`, `src="./${name}"`)
       .replaceAll(`href="${source}"`, `href="./${name}"`);
   }
-  return { html, files };
+  return { html, files, imageAliases };
 }

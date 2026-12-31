@@ -1,11 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
+import sharp from "sharp";
 import { collectArticleImages } from "./article-images.mjs";
 
 const source = "https://cdn.sanity.io/images/test123/production/abcdef-1x1.png";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
 const config = { projectId: "test123", dataset: "production" };
 const response = () => new Response(png, { headers: { "content-type": "image/png" } });
+
+test("変換した原本の旧URLを記録し、未変換の画像とプレビューには追加しない", async () => {
+  const raw = await sharp({create: {width: 1280, height: 2, channels: 3, background: "green"}}).png().toBuffer();
+  const src = source.replace("1x1", "1280x2");
+  const opts = {...config, fetcher: async () => new Response(raw, {headers: {"content-type": "image/png"}})};
+  const html = `<img src="${src}"/>`;
+  const result = await collectArticleImages(html, {...opts, optimize: true});
+  const old = `image-${createHash("sha256").update(raw).digest("hex")}.png`;
+  const [name] = Object.keys(result.files);
+  assert.match(name, /\.webp$/);
+  assert.deepEqual([...result.imageAliases], [[old, name]]);
+  assert.equal((await collectArticleImages(html, opts)).imageAliases.size, 0);
+  const small = await sharp(raw).resize(1, 1).png().toBuffer();
+  const smallOpts = {...config, optimize: true, fetcher: async () => new Response(small, {headers: {"content-type": "image/png"}})};
+  assert.equal((await collectArticleImages(`<img src="${source}"/>`, smallOpts)).imageAliases.size, 0);
+});
 
 test("本文画像を一度だけ取得し、画像と原寸リンクを同梱ファイルへ置き換える", async () => {
   let calls = 0;

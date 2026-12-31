@@ -15,8 +15,30 @@ def allowed_file(name, home=False):
     return name in BASE or name == LEGACY_FILE or IMAGE.fullmatch(name) or POST_FILE.fullmatch(name) or (home and name == 'sitemap-new.xml')
 
 
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate manifest key')
+        result[key] = value
+    return result
+
+
+def validate_aliases(manifest, files):
+    aliases = manifest.get('imageAliases', {})
+    if not isinstance(aliases, dict) or len(aliases) > len(manifest['posts']) * 10:
+        raise ValueError('Invalid image alias table')
+    for old, target in aliases.items():
+        if (not IMAGE.fullmatch(old) or old in files or not isinstance(target, str) or
+                not IMAGE.fullmatch(target) or not target.endswith('.webp') or target not in files):
+            raise ValueError('Invalid image alias')
+        data = files[target]
+        if data[:4] != b'RIFF' or data[8:12] != b'WEBP':
+            raise ValueError('Alias target is not WebP')
+
+
 def validate(files, home=False):
-    manifest = json.loads(files['manifest.json'].decode('utf-8'))
+    manifest = json.loads(files['manifest.json'].decode('utf-8'), object_pairs_hook=unique_keys)
     is_home = manifest.get('version') == 5
     if (manifest.get('version') not in (4, 5) or (is_home and not home) or
             manifest.get('kind') != ('production-collection-home' if is_home else 'production-collection') or
@@ -60,6 +82,7 @@ def validate(files, home=False):
         data = files[name]
         if not data or digest(data) != checksum or (IMAGE.fullmatch(name) and name[6:70] != checksum):
             raise ValueError('Collection checksum mismatch')
+    validate_aliases(manifest, files)
     size = sum(map(len, files.values()))
     if size > BUNDLE_BYTES:
         raise ValueError(usage('expandedBytes', size, BUNDLE_BYTES))
@@ -96,6 +119,9 @@ def routes(manifest):
         if name in {'styles.css', 'comfylabo-logo.jpg'} or IMAGE.fullmatch(name):
             # Keep previously published asset URLs valid for cached HTML and existing links.
             result.extend([{'url': '/readings/' + name, 'file': name}, {'url': '/4484/' + name, 'file': name}])
+    for old, target in manifest.get('imageAliases', {}).items():
+        for prefix in ('/readings/', '/4484/'):
+            result.append({'url': prefix + old, 'file': target})
     return sorted(result, key=lambda r: r['url'])
 
 
