@@ -35,6 +35,38 @@ class CollectionTest(unittest.TestCase):
     def apply(self, verify=lambda plan, files: None):
         return pull.apply(self.private, self.public, self.fixture.fetch, verify, collection=True)
 
+    def test_collection_capacity_and_thresholds(self):
+        self.assertEqual(bundle.MAX_BYTES, deploy.BUNDLE_BYTES)
+        self.assertIn('NOTICE', deploy.usage('test', 70, 100))
+        self.assertIn('WARNING', deploy.usage('test', 85, 100))
+        self.assertIn('OK', deploy.usage('test', 69, 100))
+        policy = self.private / 'capacity.json'
+        for value in [0, -1, 257, True, '32']:
+            policy.write_text(json.dumps(dict(deploy.CAPACITY, bundleMiB=value)))
+            with self.assertRaises(ValueError):
+                deploy.load_capacity(policy)
+        policy.write_text(json.dumps(dict(deploy.CAPACITY, bundleMiB=64)))
+        self.assertEqual(deploy.load_capacity(policy)['bundleMiB'], 64)
+
+    def test_large_collection_and_oversize_fail_closed(self):
+        name = 'posts/new-one/index.html'
+        self.files[name] = b'x' * (11 * 1024 * 1024)
+        self.manifest['files'][name] = deploy.digest(self.files[name])
+        self.files['manifest.json'] = json.dumps(self.manifest).encode()
+        self.fixture.archive = self.fixture.zip_files(self.files)
+        self.assertIn('updated:', self.apply())
+        original = self.config.read_bytes()
+        self.files[name] = b'x' * bundle.MAX_BYTES
+        self.manifest['files'][name] = deploy.digest(self.files[name])
+        self.files['manifest.json'] = json.dumps(self.manifest).encode()
+        self.fixture.archive = self.fixture.zip_files(self.files)
+        with self.assertRaises(ValueError):
+            self.apply()
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertIn('expandedBytes=', (self.private / 'automatic.log').read_text())
+        with self.assertRaises(ValueError):
+            bundle.unpack(b'x' * (bundle.MAX_BYTES + 1), collection=True)
+
     def test_explicit_scope_required_for_collection_archive(self):
         with self.assertRaises(ValueError):
             bundle.unpack(self.fixture.archive)

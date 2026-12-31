@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from production_bundle import MAX_BYTES, bundle_names, unpack
 from production_deploy import (PRIVATE, PUBLIC, NAMESPACE, digest, regular, real_directory,
-                               expected_routing, load_package, validate_article, atomic_config, verify_public)
+                               expected_routing, load_package, validate_article, atomic_config, verify_public, usage)
 
 ASSETS = 'https://github.com/ComfyLabo/comfylabo-next/releases/download/comfylabo-production-4484/'
 COLLECTION_ASSETS = 'https://github.com/ComfyLabo/comfylabo-next/releases/download/comfylabo-production-collection/'
@@ -50,9 +50,10 @@ class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
 def download(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'ComfyLabo-production-4484', 'Cache-Control': 'no-cache'})
     with urllib.request.build_opener(HTTPSRedirect()).open(req, timeout=30) as response:
-        data = response.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError('Download too large')
+        cap = MAX_BYTES if url.endswith('.zip') else 128
+        data = response.read(cap + 1)
+    if len(data) > cap:
+        raise ValueError(usage('downloadBytes', len(data), cap))
     return data
 
 
@@ -348,7 +349,10 @@ def install_update(private, public, state, files, verify, collection=False, home
     required += RESERVE
     if min(shutil.disk_usage(private).free, shutil.disk_usage(public).free) < required:
         raise ValueError('Insufficient filesystem space; keeping current release')
-    if storage_bytes(private, public) + required > STORAGE_LIMIT:
+    used = storage_bytes(private, public)
+    if collection:
+        record(usage('projectedBytes', used + required, STORAGE_LIMIT), private)
+    if used + required > STORAGE_LIMIT:
         retention(private, public, state, candidate=version, required=required)
         if storage_bytes(private, public) + required > STORAGE_LIMIT:
             raise ValueError('Production storage limit reached; keeping current release')
@@ -385,6 +389,13 @@ def install_update(private, public, state, files, verify, collection=False, home
     try:
         record(result, private)
         retention(private, public, {'current': version, 'previous': state['current'], 'handled': state['handled']})
+        if collection:
+            active = storage_bytes(private, public)
+            archive = archive_root(private)
+            archived = sum(size for size, _ in inventory(archive).values()) if archive.exists() else 0
+            record(' '.join([usage('activeBytes', active, STORAGE_LIMIT),
+                             'freeBytes=' + str(STORAGE_LIMIT - active),
+                             usage('archiveBytes', archived, ARCHIVE_BYTES)]), private)
     except Exception as error:
         try:
             record('Published; retention stopped: ' + str(error), private)
@@ -420,6 +431,12 @@ def apply(private=PRIVATE, public=PUBLIC, fetch=download, verify=verify_public, 
         if digest(data) != checksum:
             raise ValueError('Archive checksum mismatch')
         incoming = unpack(data, collection, home)
+        if collection:
+            from production_collection import MAX_ARTICLES
+            post_count = len(json.loads(incoming['manifest.json'])['posts'])
+            record(' '.join([usage('zipBytes', len(data), MAX_BYTES),
+                             usage('expandedBytes', sum(map(len, incoming.values())), MAX_BYTES),
+                             usage('articles', post_count, MAX_ARTICLES)]), private)
         # Do not reapply a failed version or undo a manual rollback every two minutes.
         state['handled'] = checksum
         save_state(private, state)

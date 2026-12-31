@@ -11,6 +11,35 @@ import sys
 import tempfile
 import urllib.request
 
+
+def load_capacity(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError('Unsafe production capacity settings')
+    policy = json.loads(path.read_bytes())
+    if (not isinstance(policy, dict) or set(policy) != {'bundleMiB', 'noticePercent', 'warningPercent'} or
+            any(type(value) is not int for value in policy.values()) or
+            not 1 <= policy['bundleMiB'] <= 256 or
+            not 0 < policy['noticePercent'] < policy['warningPercent'] < 100):
+        raise ValueError('Invalid production capacity settings')
+    return policy
+
+
+SINGLE_ARTICLE_BYTES = 10 * 1024 * 1024
+# The standalone legacy transfer runs over stdin and has no collection configuration.
+CAPACITY = load_capacity(Path(__file__).with_name('production-capacity.json')) if __name__ != '__main__' else None
+BUNDLE_BYTES = CAPACITY['bundleMiB'] * 1024 * 1024 if CAPACITY else SINGLE_ARTICLE_BYTES
+
+
+def usage(label, used, limit):
+    percent = 100 * used / limit
+    level = 'OK'
+    if percent >= CAPACITY['warningPercent']:
+        level = 'WARNING'
+    elif percent >= CAPACITY['noticePercent']:
+        level = 'NOTICE'
+    return '{}={}/{} ({:.1f}%, {})'.format(label, used, limit, percent, level)
+
+
 ARTICLE = '6a6732df-f6d2-434e-9fca-7e745ad0b11a'
 URL = 'https://comfylabo.com/4484/'
 NAMESPACE = '_comfy_next_4484'
@@ -118,7 +147,7 @@ def validate_article(files, collection=False, home=False):
         data = files[name]
         if not data or digest(data) != checksum or (IMAGE.fullmatch(name) and IMAGE.fullmatch(name).group(1) != checksum):
             raise ValueError('Candidate checksum mismatch')
-    if sum(len(v) for v in files.values()) > 10 * 1024 * 1024:
+    if sum(len(v) for v in files.values()) > SINGLE_ARTICLE_BYTES:
         raise ValueError('Candidate too large')
     return manifest
 
@@ -191,8 +220,8 @@ def read_public(url):
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=15) as response:
         if response.status != 200:
             raise ValueError('Unexpected HTTP response')
-        data = response.read(10 * 1024 * 1024 + 1)
-    if len(data) > 10 * 1024 * 1024:
+        data = response.read(BUNDLE_BYTES + 1)
+    if len(data) > BUNDLE_BYTES:
         raise ValueError('Unexpected response size')
     return data
 

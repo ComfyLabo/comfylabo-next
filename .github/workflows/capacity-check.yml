@@ -1,0 +1,30 @@
+name: Capacity check
+on:
+  push:
+    branches: [codex/production-capacity]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'ComfyLabo/comfylabo-next' && github.ref == 'refs/heads/codex/production-capacity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEXT_PUBLIC_SANITY_PROJECT_ID: '0lwnb6yi'
+      NEXT_PUBLIC_SANITY_DATASET: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:mvp
+      - run: npm run test:pull
+      - name: Generate and check only
+        run: |
+          set -euo pipefail
+          time npm run articles:production:build -- --home
+          release=$(find .mvp/production-collections -mindepth 1 -maxdepth 1 -type d -print -quit)
+          time python3 -B scripts/production_bundle.py "$release" .mvp/production-bundle --home

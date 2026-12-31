@@ -2,12 +2,13 @@
 import json
 import re
 import xml.etree.ElementTree as ET
-from production_deploy import ARTICLE, BASE, IMAGE, digest
+from production_deploy import ARTICLE, BASE, IMAGE, digest, BUNDLE_BYTES, usage
 
 TARGET = 'https://comfylabo.com'
 LEGACY_FILE = 'legacy/4484/index.html'
 POST_FILE = re.compile(r'posts/[a-z0-9]+(?:-[a-z0-9]+)*/index\.html')
-MAX_FILES = 3 + 101 * 11
+MAX_ARTICLES = 101
+MAX_FILES = 3 + MAX_ARTICLES * 11
 
 
 def allowed_file(name, home=False):
@@ -23,7 +24,7 @@ def validate(files, home=False):
             manifest.get('source') != {'kind': 'sanity-published', 'projectId': '0lwnb6yi', 'dataset': 'production'}):
         raise ValueError('Unexpected production collection')
     posts = manifest.get('posts')
-    if not isinstance(posts, list) or not 1 <= len(posts) <= 101:
+    if not isinstance(posts, list) or not 1 <= len(posts) <= MAX_ARTICLES:
         raise ValueError('Unexpected article count')
     ids, slugs, required = set(), set(), set(BASE) | {LEGACY_FILE}
     if is_home:
@@ -59,8 +60,9 @@ def validate(files, home=False):
         data = files[name]
         if not data or digest(data) != checksum or (IMAGE.fullmatch(name) and name[6:70] != checksum):
             raise ValueError('Collection checksum mismatch')
-    if sum(map(len, files.values())) > 10 * 1024 * 1024:
-        raise ValueError('Collection too large')
+    size = sum(map(len, files.values()))
+    if size > BUNDLE_BYTES:
+        raise ValueError(usage('expandedBytes', size, BUNDLE_BYTES))
     index_script = manifest.get('indexScriptSha256')
     if index_script is not None:
         scripts = re.findall(rb'<script\b([^>]*)>(.*?)</script>', files['index.html'], re.S)

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectArticleImages } from "./article-images.mjs";
+import sharp from "sharp";
+import { collectArticleImages, optimizedCover } from "./article-images.mjs";
 
 const source = "https://cdn.sanity.io/images/test123/production/abcdef-1x1.png";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
@@ -52,4 +53,57 @@ test("画像の欠落・形式不一致・容量超過・枚数超過を失敗�
   await assert.rejects(collectArticleImages(threeImages, { ...config, fetcher: async () =>
     new Response(largePng, { headers: { "content-type": "image/png" } }),
   }), /容量上限/);
+});
+
+test("本番の大型画像はSanityで縮小し、ハッシュ名で一度だけ同梱する", async () => {
+  const url = source.replace("1x1", "1600x900");
+  const raw = await sharp({create:{width:1600,height:900,channels:3,background:"white"}}).png().toBuffer();
+  const original = Buffer.concat([raw, Buffer.alloc(210 * 1024)]);
+  const webp = await sharp(raw).resize(1200).webp().toBuffer();
+  const calls = [];
+  const fetcher = async u => {
+    calls.push(u.href);
+    return u.search ? new Response(webp, {headers: {"content-type":"image/webp"}})
+      : new Response(original, {headers: {"content-type":"image/png"}});
+  };
+  const result = await collectArticleImages(`<img src="${url}"/><img src="${url}"/>`, {...config, optimize:true, fetcher});
+  assert.deepEqual(calls, [url, url+"?w=1200&fit=max&fm=webp&q=85"]);
+  assert.equal(Object.keys(result.files).length, 1);
+  assert.deepEqual(Object.values(result.files)[0], webp);
+  assert.equal(result.html.split(".webp").length, 3);
+  for (const bad of [new Response("missing",{status:404}), new Response(webp, {headers:{"content-type":"image/png"}}),
+    new Response(await sharp(raw).webp().toBuffer(), {headers:{"content-type":"image/webp"}})]) {
+    await assert.rejects(collectArticleImages(`<img src="${url}"/>`, {...config, optimize:true,
+      fetcher: async u => u.search ? bad : fetcher(u)}));
+  }
+});
+
+test("透過画像の縮小でアルファを保ち、小さい画像は引き伸ばさない", async () => {
+  for (const width of [64, 1600]) {
+    const url = source.replace("1x1", width+"x100");
+    const raw = await sharp({create:{width,height:100,channels:4,background:{r:10,g:20,b:30,alpha:0.5}}}).png().toBuffer();
+    const result = await collectArticleImages(`<img src="${url}"/>`, {...config, optimize:true,
+      fetcher: async u => {
+        assert.equal(u.href,url);
+        return new Response(raw,{headers:{"content-type":"image/png"}});
+      }});
+    const bytes = Object.values(result.files)[0];
+    const info = await sharp(bytes).metadata();
+    assert.equal(info.width, Math.min(1200,width));
+    assert.ok(info.hasAlpha);
+    if (width === 64) assert.deepEqual(bytes,raw);
+  }
+});
+
+test("共有画像の実寸と形式を検証し、変換漏れは拒否する", async () => {
+  const image = {url:source.replace("1x1","1600x900"),width:1600,height:900};
+  const raw = await sharp({create:{width:1600,height:900,channels:3,background:"red"}}).png().toBuffer();
+  const jpeg = await sharp(raw).resize(1200).jpeg().toBuffer();
+  const cover = await optimizedCover(image, async u => u.search
+    ? new Response(jpeg,{headers:{"content-type":"image/jpeg"}})
+    : new Response(raw,{headers:{"content-type":"image/png"}}));
+  assert.equal(cover.width,1200);
+  assert.equal(cover.height,675);
+  assert.ok(cover.url.endsWith("w=1200&fit=max&fm=jpg&q=85"));
+  await assert.rejects(optimizedCover(image,async () => new Response(raw,{headers:{"content-type":"image/png"}})));
 });
