@@ -35,6 +35,62 @@ class CollectionTest(unittest.TestCase):
     def apply(self, verify=lambda plan, files: None):
         return pull.apply(self.private, self.public, self.fixture.fetch, verify, collection=True)
 
+    def with_alias(self):
+        raw = b'RIFF\x04\0\0\0WEBP'
+        name = 'image-' + deploy.digest(raw) + '.webp'
+        old = 'image-' + 'a' * 64 + '.png'
+        self.files[name] = raw
+        self.manifest['files'][name] = deploy.digest(raw)
+        self.manifest['imageAliases'] = {old: name}
+        self.files['manifest.json'] = json.dumps(self.manifest).encode()
+        self.fixture.archive = self.fixture.zip_files(self.files)
+        return old, name
+
+    def test_aliases_follow_release_and_rollback(self):
+        old, name = self.with_alias()
+        def check(plan, files):
+            routes = {r['url']: r['file'] for r in plan['routes']}
+            for prefix in ('/4484/', '/readings/'):
+                self.assertEqual(routes[prefix + old], name)
+            self.assertNotIn(old, files)
+        self.apply(check)
+        self.make_collection([('new-one', 'new-one', 'new-2'), ('new-two', 'new-two', 'new-1')])
+        self.with_alias()
+        self.apply(check)
+        self.make_collection([('new-one', 'new-one', 'new-3'), ('new-two', 'new-two', 'new-1')])
+        self.apply(lambda plan, files: self.assertFalse(any(r['url'].endswith(old) for r in plan['routes'])))
+        pull.rollback(self.private, self.public, collection=True, verify=check)
+
+    def test_invalid_aliases(self):
+        old, name = self.with_alias()
+        for aliases in [{old: '../' + name}, {'https://example.org/' + old: name},
+                        {'../' + old: name}, {name: name}, {old: old}, {old: 'image-' + 'b' * 64 + '.webp'},
+                        {old: 'index.html'}, {old: None}, [], None]:
+            with self.subTest(aliases=aliases), self.assertRaises(ValueError):
+                self.files['manifest.json'] = json.dumps(dict(self.manifest, imageAliases=aliases)).encode()
+                collection.validate(self.files)
+        duplicate = json.dumps(self.manifest).replace('"' + old + '":', '"' + old + '": "bad", "' + old + '":')
+        self.files['manifest.json'] = duplicate.encode()
+        with self.assertRaises(ValueError):
+            collection.validate(self.files)
+
+    def test_alias_public_response_checks_mime_and_digest(self):
+        old, name = self.with_alias()
+        plan = {'routes': [{'url': '/readings/' + old, 'file': name}]}
+        with patch.object(deploy.urllib.request, 'build_opener') as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = self.files[name]
+            response.headers.get_content_type.return_value = 'image/webp'
+            deploy.verify_public(plan, self.files)
+            response.headers.get_content_type.return_value = 'image/png'
+            with self.assertRaises(ValueError):
+                deploy.verify_public(plan, self.files)
+            response.headers.get_content_type.return_value = 'image/webp'
+            response.read.return_value = b'changed'
+            with self.assertRaises(ValueError):
+                deploy.verify_public(plan, self.files)
+
     def test_explicit_scope_required_for_collection_archive(self):
         with self.assertRaises(ValueError):
             bundle.unpack(self.fixture.archive)

@@ -130,6 +130,7 @@ export async function buildBlogRelease(input, {
     const urls = ['/', ...posts.map(articleRoute)].map(route => `<url><loc>${SITE}${route}</loc></url>`).join('');
     files['sitemap-new.xml'] = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`);
   }
+  const imageAliases = new Map();
   for (const post of posts) {
     let metadata = production ? collectionMetadata(post, legacyMetadata) : undefined;
     if (production && post._id !== LEGACY_ID && post.mainImage?.asset) {
@@ -149,6 +150,12 @@ export async function buildBlogRelease(input, {
     html = html.replace(`src="${assetPrefix}comfylabo-logo.jpg"`, `src="${assetPrefix}comfylabo-logo.jpg?v=${logoVersion}"`);
     files[production && post._id === LEGACY_ID ? 'legacy/4484/index.html' : articlePath(post.slug)] = Buffer.from(html);
     Object.assign(files, collected.files);
+    for (const [oldName, name] of collected.imageAliases) {
+      if (imageAliases.has(oldName) && imageAliases.get(oldName) !== name) {
+        throw new Error("記事間で旧画像URLの対応先が異なります。");
+      }
+      imageAliases.set(oldName, name);
+    }
     if (Object.values(files).reduce((sum, bytes) => sum + bytes.length, 0) > limit) {
       throw new Error(`記事一覧を含む成果物全体の容量上限を超えています（上限${limit}バイト）。`);
     }
@@ -169,6 +176,12 @@ export async function buildBlogRelease(input, {
       await writeFile(path.join(staging, name), bytes, { flag: "wx" });
       if (hash(await readFile(path.join(staging, name))) !== hash(bytes)) throw new Error("生成したファイルの照合に失敗しました。");
       manifest.files[name] = hash(bytes);
+    }
+    if (imageAliases.size) {
+      for (const oldName of imageAliases.keys()) {
+        if (Object.hasOwn(files, oldName)) throw new Error("旧画像URLが現行ファイルと衝突しています。");
+      }
+      manifest.imageAliases = Object.fromEntries([...imageAliases].sort());
     }
     const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
     if (production && Object.values(files).reduce((sum, bytes) => sum + bytes.length, manifestBytes.length) > limit) {
