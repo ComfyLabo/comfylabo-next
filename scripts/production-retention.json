@@ -1,0 +1,6 @@
+{
+  "storageMiB": 256,
+  "archiveMiB": 128,
+  "archiveDays": 30,
+  "archiveCount": 5
+}

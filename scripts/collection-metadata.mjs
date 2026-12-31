@@ -2,7 +2,7 @@ export const SITE = 'https://comfylabo.com';
 export const LEGACY_ID = '6a6732df-f6d2-434e-9fca-7e745ad0b11a';
 export const articleRoute = post => post._id === LEGACY_ID ? '/4484/' : `/posts/${post.slug}/`;
 
-export function collectionMetadata(post, legacy) {
+export function collectionMetadata(post, legacy, cover) {
   const existing = post._id === LEGACY_ID;
   const url = SITE + articleRoute(post);
   const description = existing ? legacy.description : post.seoDescription?.trim() || `${post.title} | ComfyLabo`;
@@ -13,6 +13,7 @@ export function collectionMetadata(post, legacy) {
     image = {'@type': 'ImageObject', url: `https://cdn.sanity.io/images/0lwnb6yi/production/${match[1]}-${match[2]}x${match[3]}.${match[4]}`,
       width: Number(match[2]), height: Number(match[3])};
   }
+  if (cover && !existing) image = cover;
   const author = existing ? legacy.author : post.author ? {'@type': 'Person', name: post.author} : {'@type': 'Organization', name: 'ComfyLabo'};
   return {description, openGraph: {'og:type': 'article', 'og:description': description, 'og:title': post.title,
     'og:url': url, 'og:image': image.url,

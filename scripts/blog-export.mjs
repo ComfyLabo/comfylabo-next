@@ -5,11 +5,15 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { validatePost } from "../lib/mvp-snapshot.mjs";
 import { renderArticle } from "./mvp-export.mjs";
-import { collectArticleImages } from "./article-images.mjs";
+import { collectArticleImages, optimizedCover } from "./article-images.mjs";
 import {validateNewProductionPosts} from './new-production-content.mjs';
 import {SITE, LEGACY_ID, articleRoute, collectionMetadata} from './collection-metadata.mjs';
 
 const root = path.resolve(import.meta.dirname, "..");
+const capacity = JSON.parse(await readFile(path.join(import.meta.dirname, "production-capacity.json"), "utf8"));
+if (!Number.isInteger(capacity.bundleMiB) || capacity.bundleMiB < 1 || capacity.bundleMiB > 256) {
+  throw Error("本番配備の容量設定が不正です。");
+}
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const articlePath = (slug) => `posts/${slug}/index.html`;
 
@@ -112,6 +116,7 @@ export async function buildBlogRelease(input, {
   const posts = [...input].sort((a, b) =>
     (Date.parse(postDate(b) || "1970-01-01") - Date.parse(postDate(a) || "1970-01-01")) || a._id.localeCompare(b._id),
   );
+  const limit = (production ? capacity.bundleMiB : 10) * 1024 * 1024;
   const styles = await readFile(path.join(root, "app/mvp/export.css"));
   const cssVersion = hash(styles).slice(0, 12);
   const logo = await readFile(path.join(root, "public/comfylabo-logo.jpg"));
@@ -126,9 +131,13 @@ export async function buildBlogRelease(input, {
     files['sitemap-new.xml'] = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`);
   }
   for (const post of posts) {
-    const metadata = production ? collectionMetadata(post, legacyMetadata) : undefined;
+    let metadata = production ? collectionMetadata(post, legacyMetadata) : undefined;
+    if (production && post._id !== LEGACY_ID && post.mainImage?.asset) {
+      const cover = await optimizedCover(metadata.structuredData.image, imageOptions?.fetcher);
+      metadata = collectionMetadata(post, legacyMetadata, cover);
+    }
     const collected = await collectArticleImages(renderArticle(post, !production, cssVersion, production ? (home ? '/' : '/readings/') : "../../",
-      production ? SITE + articleRoute(post) : undefined, metadata), imageOptions);
+      production ? SITE + articleRoute(post) : undefined, metadata), {...imageOptions, optimize: production});
     let html = collected.html;
     const assetPrefix = production ? '/readings/' : '../../';
     // 画像とスタイルはルートで共有し、深い記事URLからも参照できるようにする。
@@ -140,8 +149,8 @@ export async function buildBlogRelease(input, {
     html = html.replace(`src="${assetPrefix}comfylabo-logo.jpg"`, `src="${assetPrefix}comfylabo-logo.jpg?v=${logoVersion}"`);
     files[production && post._id === LEGACY_ID ? 'legacy/4484/index.html' : articlePath(post.slug)] = Buffer.from(html);
     Object.assign(files, collected.files);
-    if (Object.values(files).reduce((sum, bytes) => sum + bytes.length, 0) > 10 * 1024 * 1024) {
-      throw new Error("記事一覧を含む成果物全体の10MiB上限を超えています。");
+    if (Object.values(files).reduce((sum, bytes) => sum + bytes.length, 0) > limit) {
+      throw new Error(`記事一覧を含む成果物全体の容量上限を超えています（上限${limit}バイト）。`);
     }
   }
   // 全記事を検証してから新しい版を作る。1件の失敗でも部分的な一覧を公開しない。
@@ -161,7 +170,11 @@ export async function buildBlogRelease(input, {
       if (hash(await readFile(path.join(staging, name))) !== hash(bytes)) throw new Error("生成したファイルの照合に失敗しました。");
       manifest.files[name] = hash(bytes);
     }
-    await writeFile(path.join(staging, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
+    if (production && Object.values(files).reduce((sum, bytes) => sum + bytes.length, manifestBytes.length) > limit) {
+      throw Error("manifestを含めた配備容量上限を超えています。");
+    }
+    await writeFile(path.join(staging, "manifest.json"), manifestBytes);
     await writeFile(path.join(staging, "SHA256SUMS"), Object.entries(manifest.files).map(([name, digest]) => `${digest}  ${name}\n`).join(""));
     const destination = path.join(releaseDirectory, `${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}`);
     await rename(staging, destination);
