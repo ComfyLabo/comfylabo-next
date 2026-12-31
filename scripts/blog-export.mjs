@@ -150,7 +150,7 @@ export async function buildBlogRelease(input, {
     files[production && post._id === LEGACY_ID ? 'legacy/4484/index.html' : articlePath(post.slug)] = Buffer.from(html);
     Object.assign(files, collected.files);
     if (Object.values(files).reduce((sum, bytes) => sum + bytes.length, 0) > limit) {
-      throw new Error("記事一覧を含む成果物全体の容量上限を超えています。");
+      throw new Error(`記事一覧を含む成果物全体の容量上限を超えています（上限${limit}バイト）。`);
     }
   }
   // 全記事を検証してから新しい版を作る。1件の失敗でも部分的な一覧を公開しない。

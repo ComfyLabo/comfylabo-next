@@ -30,8 +30,16 @@ def unpack(data, collection=False, home=False):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         names = [e.filename for e in entries]
-        if (len(entries) > ((1116 if home else 1115) if collection else 14) or len(set(names)) != len(names) or
-                any(not allowed(n, collection, home) for n in names) or sum(e.file_size for e in entries) > limit or
+        if collection:
+            from production_collection import MAX_FILES
+            file_limit = MAX_FILES + (2 if home else 1)
+        else:
+            file_limit = 14
+        expanded = sum(e.file_size for e in entries)
+        if expanded > limit:
+            raise ValueError(usage('expandedBytes', expanded, limit))
+        if (len(entries) > file_limit or len(set(names)) != len(names) or
+                any(not allowed(n, collection, home) for n in names) or
                 any(e.flag_bits & 1 or e.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for e in entries) or
                 any(not stat.S_ISREG(e.external_attr >> 16) for e in entries)):
             raise ValueError('Unexpected archive entries')
@@ -56,8 +64,9 @@ def package(candidate, output, collection=False, home=False):
     # Copy an explicit allowlist, never the directory itself or SHA256SUMS/control files.
     files = {'manifest.json': raw}
     limit = MAX_BYTES if collection else SINGLE_ARTICLE_BYTES
-    if len(raw) + sum((candidate / n).stat().st_size for n in names) > limit:
-        raise ValueError('Expanded bundle exceeds configured limit')
+    size = len(raw) + sum((candidate / n).stat().st_size for n in names)
+    if size > limit:
+        raise ValueError(usage('expandedBytes', size, limit))
     files.update({n: regular(candidate / n) for n in names})
     validate_article(files, collection, home)
     buffer = io.BytesIO()

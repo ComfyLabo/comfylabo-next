@@ -351,7 +351,8 @@ def install_update(private, public, state, files, verify, collection=False, home
         raise ValueError('Insufficient filesystem space; keeping current release')
     used = storage_bytes(private, public)
     if collection:
-        record(usage('projectedBytes', used + required, STORAGE_LIMIT), private)
+        record(' '.join([usage('activeBytes', used, STORAGE_LIMIT), 'freeBytes=' + str(STORAGE_LIMIT - used),
+                         usage('projectedBytes', used + required, STORAGE_LIMIT)]), private)
     if used + required > STORAGE_LIMIT:
         retention(private, public, state, candidate=version, required=required)
         if storage_bytes(private, public) + required > STORAGE_LIMIT:
